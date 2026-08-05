@@ -1,0 +1,33 @@
+name: Feature
+description: Something new, or a change to how something works
+labels: ["feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What can't someone do today?
+    validations: { required: true }
+  - type: textarea
+    id: done
+    attributes:
+      label: Definition of done
+      placeholder: |
+        - [ ]
+        - [ ]
+    validations: { required: true }
+  - type: dropdown
+    id: door
+    attributes:
+      label: Reversibility
+      description: One-way doors need an ADR before work starts.
+      options:
+        - "Two-way door - easy to change later"
+        - "One-way door - needs an ADR"
+    validations: { required: true }
+  - type: dropdown
+    id: security
+    attributes:
+      label: Does this touch auth, personal data, or money?
+      description: If yes, revisit docs/kickoff.md before starting.
+      options: ["No", "Yes"]
+    validations: { required: true }

@@ -1,0 +1,28 @@
+name: Bug
+description: Something behaves differently than it should
+labels: ["bug"]
+body:
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens instead
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+    validations: { required: true }
+  - type: dropdown
+    id: env
+    attributes:
+      label: Where
+      options: ["local", "dev", "production"]
+    validations: { required: true }

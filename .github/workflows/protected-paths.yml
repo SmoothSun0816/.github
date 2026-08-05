@@ -1,0 +1,49 @@
+# Reusable: turns AGENTS.md's no-touch list from an honour system into a gate.
+# An agent (or you at 11pm) cannot quietly edit CI, secrets, migrations or ADRs.
+# To make an intentional change, apply the label named in `override-label`.
+name: Protected paths
+
+on:
+  workflow_call:
+    inputs:
+      override-label:
+        type: string
+        default: 'infra-change'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: No unlabelled infra changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Compare against base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          OVERRIDE: ${{ inputs.override-label }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(git diff --name-only "$BASE" "$HEAD")
+          PROTECTED=$(echo "$CHANGED" | grep -E '^(\.github/|migrations/|docs/adr/|\.env|CODEOWNERS|renovate\.json)' || true)
+          if [ -z "$PROTECTED" ]; then
+            echo "No protected paths touched."
+            exit 0
+          fi
+          echo "Protected paths touched:"
+          echo "$PROTECTED"
+          case ",$LABELS," in
+            *",$OVERRIDE,"*)
+              echo "Label '$OVERRIDE' present - allowed."
+              exit 0 ;;
+          esac
+          echo ""
+          echo "::error::This PR edits protected paths without the '$OVERRIDE' label."
+          echo "If the change is intentional, add the label. If an agent did this, revert it."
+          exit 1

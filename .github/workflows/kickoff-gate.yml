@@ -1,0 +1,32 @@
+# Reusable: refuses to let a project ship without its decisions written down.
+#
+# Fails when EITHER:
+#   - docs/kickoff.md has an unticked item marked [required], or
+#   - docs/adr/ contains no real ADR (0000-template.md does not count)
+#
+# ESCAPE HATCH (one, documented, deliberate):
+#   - apply the `spike` label to the PR, OR
+#   - put a line `EXPIRES: YYYY-MM-DD` (future date) at the top of README.md
+# Both are visible in the diff and in the PR. That is the point.
+name: Kickoff gate
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Kickoff decisions recorded
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Check kickoff completeness
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: node scripts/check-kickoff.mjs

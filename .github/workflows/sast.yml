@@ -1,0 +1,63 @@
+# Reusable: static analysis for PRIVATE repos, where CodeQL is paywalled.
+#
+# Semgrep OSS: free, no account, no SARIF upload (that would need Advanced
+# Security on a private repo). Findings fail the job and appear in the log,
+# not in the Security tab. That is the trade: you lose the dashboard, you keep
+# the check.
+#
+# Use this INSTEAD of codeql.yml when repos are private.
+name: SAST (Semgrep OSS)
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        type: string
+        # p/typescript, p/react, p/nextjs  -> language and framework bugs
+        # p/owasp-top-ten                  -> injection, SSRF, auth mistakes
+        # p/secrets                        -> belt-and-braces with gitleaks
+        default: 'p/typescript p/react p/nextjs p/owasp-top-ten p/secrets'
+      baseline-commit:
+        type: string
+        description: 'Adopting an existing repo? Set this and only NEW findings block. See adopt/.'
+        default: ''
+      severity:
+        type: string
+        # Blocking tier: ERROR only. WARNING findings are noise on a solo repo
+        # and go to the weekly report instead.
+        default: 'ERROR'
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # baseline comparison needs history
+
+      - name: Install semgrep
+        run: pipx install semgrep
+
+      - name: Scan
+        env:
+          CONFIGS: ${{ inputs.config }}
+          SEVERITY: ${{ inputs.severity }}
+          BASELINE: ${{ inputs.baseline-commit }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          for c in $CONFIGS; do ARGS="$ARGS --config=$c"; done
+          # Ratchet: with a baseline, only findings introduced AFTER it block.
+          # Existing debt stays visible in the weekly report but does not stop
+          # a merge - which is what makes adopting an old repo survivable.
+          if [ -n "$BASELINE" ]; then
+            ARGS="$ARGS --baseline-commit=$BASELINE"
+            echo "Ratcheted against baseline $BASELINE"
+          fi
+          # --error: non-zero exit on findings. --severity: blocking tier only.
+          semgrep scan $ARGS --severity="$SEVERITY" --error --metrics=off

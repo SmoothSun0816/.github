@@ -1,0 +1,26 @@
+# Reusable: dependency vulnerability scanning for PRIVATE repos.
+#
+# GitHub's dependency-review-action needs Advanced Security on private repos.
+# osv-scanner (Google, OSV.dev database) does the same job, free, everywhere.
+#
+# Dependabot ALERTS remain free on private repos - keep them on. This adds the
+# PR-time gate that Dependabot alone does not give you.
+name: Dependency scan (OSV)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  osv:
+    name: Known vulnerable dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: google/osv-scanner-action@9a498708959aeaef5ef730655706c5a1df1edbc2 # v2.3.8
+        with:
+          scan-args: |-
+            --lockfile=package-lock.json
+            --fail-on-vuln

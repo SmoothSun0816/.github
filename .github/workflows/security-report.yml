@@ -1,0 +1,55 @@
+# Reusable, scheduled: the NON-BLOCKING security tier.
+# Everything that does not stop a merge still gets looked at once a week,
+# and lands in your issue tracker instead of in a CI log you stopped reading.
+name: Security report (weekly)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    name: Full audit, filed as an issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm ci
+
+      - name: Full audit (all severities, incl. dev deps)
+        id: audit
+        run: |
+          npm audit --json > audit.json || true
+          node -e "
+            const a = JSON.parse(require('fs').readFileSync('audit.json','utf8'));
+            const m = a.metadata?.vulnerabilities ?? {};
+            const total = Object.values(m).reduce((s,n)=>s+n,0);
+            const body = total === 0
+              ? 'No advisories this week.'
+              : Object.entries(m).filter(([,n])=>n>0).map(([k,n])=>\`- **\${k}**: \${n}\`).join('\n');
+            require('fs').writeFileSync('summary.md', body);
+            require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'total=' + total + '\n');
+          "
+
+      - name: File issue if anything outstanding
+        if: steps.audit.outputs.total != '0'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('summary.md', 'utf8');
+            const title = `Weekly security report - ${new Date().toISOString().slice(0,10)}`;
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body: body + '\n\nNon-blocking tier. Triage, do not ignore forever.',
+              labels: ['security']
+            });

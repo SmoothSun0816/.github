@@ -1,0 +1,41 @@
+# Reusable, scheduled: catches the git-flow failure mode.
+# A hotfix straight to main does not exist in dev until you back-merge.
+# Next release then quietly reverts it. This tells you before that happens.
+name: Branch drift
+
+on:
+  workflow_call:
+    inputs:
+      production-branch:
+        type: string
+        default: 'main'
+      integration-branch:
+        type: string
+        default: 'dev'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    name: main ahead of dev?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Check
+        env:
+          PROD: ${{ inputs.production-branch }}
+          INT: ${{ inputs.integration-branch }}
+        run: |
+          set -euo pipefail
+          AHEAD=$(git rev-list --count "origin/$INT..origin/$PROD")
+          echo "$PROD is $AHEAD commit(s) ahead of $INT"
+          if [ "$AHEAD" -gt 0 ]; then
+            echo "::error::$PROD has commits $INT does not. Back-merge before the next release."
+            git log --oneline "origin/$INT..origin/$PROD"
+            exit 1
+          fi

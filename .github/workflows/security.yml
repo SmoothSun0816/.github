@@ -8,11 +8,22 @@ name: Security (blocking)
 on:
   workflow_call:
 
+# CALLERS MUST GRANT pull-requests: read.
+#
+# On a pull_request event gitleaks-action lists the PR's commits via the API.
+# Without it the call 403s and the action dies on an unhandled rejection, which
+# on the checks list is indistinguishable from a real leak.
+#
+# A called workflow can never hold more than its caller. When the repository's
+# default workflow permissions are read-only (contents + metadata), asking for
+# pull-requests here is an escalation and the run dies as startup_failure -
+# which produces NO check runs at all. So the stub must carry:
+#
+#   permissions:
+#     contents: read
+#     pull-requests: read
 permissions:
   contents: read
-  # On a pull_request event gitleaks-action lists the PR's commits via the API.
-  # Without this it gets a 403 and dies on an unhandled rejection, which reads
-  # as "secret found" when it means "could not look".
   pull-requests: read
 
 jobs:
@@ -32,7 +43,7 @@ jobs:
           # Findings belong in the job log, which is already blocking. Writing
           # them back as PR comments would need pull-requests: write, and a
           # leaked secret is not something to paste into a comment thread.
-          GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_COMMENTS: 'false'
 
   audit:
     name: Dependency audit (critical, prod only)

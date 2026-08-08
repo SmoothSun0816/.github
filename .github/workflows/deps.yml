@@ -40,7 +40,11 @@ jobs:
               [ -n "$lf" ] || continue
               echo "--lockfile=$lf"
             done <<< "$LOCKFILES"
-            echo '--fail-on-vuln'
+            # No --fail-on-vuln here. That is an input of Google's *reusable
+            # workflow*, not an osv-scanner CLI flag, and passing it to the
+            # scanner is a hard "flag provided but not defined" exit 127.
+            # The binary already exits non-zero when it finds something, which
+            # is the blocking behaviour we want.
             echo EOF
           } >> "$GITHUB_OUTPUT"
       # The action lives in a subdirectory. The repo root holds a metadata-only

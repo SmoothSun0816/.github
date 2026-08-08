@@ -5,6 +5,20 @@
 #
 # Dependabot ALERTS remain free on private repos - keep them on. This adds the
 # PR-time gate that Dependabot alone does not give you.
+#
+# BLOCKING POLICY - deliberately the same one security.yml applies to npm
+# audit, and the one docs/security-policy.md describes. A finding blocks a
+# merge only when all three hold:
+#
+#   1. it is a production dependency  (dev-only noise never blocks)
+#   2. an upstream fix exists         (nothing blocks on something you cannot do)
+#   3. its severity >= severity-threshold, default CRITICAL
+#
+# Everything else is printed in full, in the job summary, and left to the
+# weekly report. osv-scanner on its own fails on ANY finding, which sounds
+# stricter but is not: a Tauri app inherits ~17 RUSTSEC "unmaintained crate"
+# notices through tauri -> muda/tao -> the gtk-rs 0.18 stack, none fixable
+# downstream. A check that can never go green teaches you to ignore it.
 name: Dependency scan (OSV)
 
 on:
@@ -17,6 +31,13 @@ on:
           not npm-only - a Tauri repo whose Cargo.lock goes unscanned has its
           entire Rust dependency tree uncovered.
         default: 'package-lock.json'
+      severity-threshold:
+        type: string
+        description: |
+          Minimum CVSS score that blocks a merge. Default 9.0 (CRITICAL), to
+          match security.yml. Advisories with no score - which is most RUSTSEC
+          "unmaintained" entries - never block.
+        default: '9.0'
 
 permissions:
   contents: read
@@ -28,6 +49,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Build scan arguments
         id: args
         env:
@@ -40,15 +62,90 @@ jobs:
               [ -n "$lf" ] || continue
               echo "--lockfile=$lf"
             done <<< "$LOCKFILES"
-            # No --fail-on-vuln here. That is an input of Google's *reusable
+            # No --fail-on-vuln. That is an input of Google's *reusable
             # workflow*, not an osv-scanner CLI flag, and passing it to the
-            # scanner is a hard "flag provided but not defined" exit 127.
-            # The binary already exits non-zero when it finds something, which
-            # is the blocking behaviour we want.
+            # binary is a hard "flag provided but not defined" exit 127.
+            echo '--format=json'
+            echo '--output=osv-results.json'
             echo EOF
           } >> "$GITHUB_OUTPUT"
-      # The action lives in a subdirectory. The repo root holds a metadata-only
-      # action.yml with no `runs:`, which fails at load with a confusing error.
+
+      # osv-scanner exits non-zero on ANY finding. The blocking decision is the
+      # next step's, so this one must not end the job on its own.
       - uses: google/osv-scanner-action/osv-scanner-action@9a498708959aeaef5ef730655706c5a1df1edbc2 # v2.3.8
+        continue-on-error: true
         with:
           scan-args: ${{ steps.args.outputs.value }}
+
+      - name: Apply blocking policy
+        env:
+          THRESHOLD: ${{ inputs.severity-threshold }}
+        run: |
+          set -euo pipefail
+
+          # continue-on-error above would equally swallow a genuine scanner
+          # failure - a bad flag, an unreadable lockfile. Missing or malformed
+          # output means the scan did not run, so fail loudly rather than pass
+          # a repo that was never actually scanned.
+          if [ ! -s osv-results.json ] || ! jq -e . osv-results.json >/dev/null 2>&1; then
+            echo "::error::osv-scanner produced no usable JSON - the scan did not run."
+            exit 1
+          fi
+
+          # Print everything first. Non-blocking is not the same as invisible.
+          {
+            echo "### All findings"
+            echo
+            jq -r '
+              [.results[]?.packages[]?
+                | . as $p
+                | .groups[]? as $g
+                | $p.vulnerabilities[]?
+                | . as $v
+                | select(($g.ids // []) | index($v.id))
+                | {
+                    id: $v.id,
+                    pkg: $p.package.name,
+                    ver: $p.package.version,
+                    eco: $p.package.ecosystem,
+                    sev: (if ($g.max_severity // "") == "" then "-" else $g.max_severity end),
+                    dev: (if (($p.dependency_groups // []) | index("dev")) then "yes" else "no" end),
+                    fix: ([ $v.affected[]?
+                            | select(.package.name == $p.package.name)
+                            | .ranges[]?.events[]?.fixed // empty ] | first // "none")
+                  }
+              ] | unique
+                | if length == 0 then "No known vulnerabilities." else
+                    (["| ID | package | version | ecosystem | CVSS | dev | fix |",
+                      "|---|---|---|---|---|---|---|"]
+                     + map("| \(.id) | \(.pkg) | \(.ver) | \(.eco) | \(.sev) | \(.dev) | \(.fix) |"))
+                    | join("\n")
+                  end
+            ' osv-results.json
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Blocking tier: production dependency, fix available, severity >= threshold.
+          BLOCKING=$(jq -r --argjson t "$THRESHOLD" '
+            [.results[]?.packages[]?
+              | . as $p
+              | select((($p.dependency_groups // []) | index("dev")) == null)
+              | .groups[]? as $g
+              | select( ((($g.max_severity // "") | tonumber?) // -1) >= $t )
+              | $p.vulnerabilities[]?
+              | . as $v
+              | select(($g.ids // []) | index($v.id))
+              | select([ $v.affected[]?
+                         | select(.package.name == $p.package.name)
+                         | .ranges[]?.events[]?.fixed // empty ] | length > 0)
+              | "\($v.id)  \($p.package.name)@\($p.package.version)  CVSS \($g.max_severity)"
+            ] | unique | .[]
+          ' osv-results.json)
+
+          if [ -n "$BLOCKING" ]; then
+            echo "::error::Fixable production-dependency advisories at or above CVSS $THRESHOLD:"
+            echo "$BLOCKING"
+            exit 1
+          fi
+
+          echo "Nothing at or above CVSS $THRESHOLD in a production dependency with a fix available."
+          echo "Anything listed above is dev-only, unscored, or has no upstream fix."

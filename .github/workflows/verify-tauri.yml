@@ -1,0 +1,91 @@
+# Reusable: the Rust/Tauri counterpart to verify.yml.
+#
+# verify.yml assumes an npm project where `npm run test` is the whole story.
+# In a Tauri app the tests that matter are Rust integration tests, and the
+# frontend build is the smaller half. Calling verify.yml on a Tauri repo gets
+# you a green check that never compiled the Rust, which is worse than no check.
+#
+# Use this INSTEAD of verify.yml when the repo has a src-tauri/ crate.
+name: Verify (Tauri)
+
+on:
+  workflow_call:
+    inputs:
+      crate-dir:
+        type: string
+        description: 'Directory holding the Rust crate (Cargo.toml).'
+        default: 'src-tauri'
+      node-version-file:
+        type: string
+        default: '.nvmrc'
+      fmt-check:
+        type: boolean
+        description: 'Block on `cargo fmt --check`. Turn off when adopting a repo whose history predates rustfmt; turn back on after a one-time reformat.'
+        default: true
+      deny-warnings:
+        type: boolean
+        description: 'Treat clippy warnings as errors. Same adoption caveat as fmt-check.'
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Clippy and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.crate-dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Tauri links against the system webview. Without these the crate does
+      # not compile on Linux at all, regardless of what the Rust code says.
+      - name: Install Tauri system dependencies
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            build-essential \
+            curl wget file
+
+      - name: Install toolchain components
+        run: rustup component add clippy rustfmt
+
+      # Vendored OpenSSL and SQLCipher are expensive to build. Without a cache
+      # every run pays that cost again.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: ${{ inputs.crate-dir }}
+
+      - name: Format
+        if: ${{ inputs.fmt-check }}
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets ${{ inputs.deny-warnings && '-- -D warnings' || '' }}
+
+      # Integration tests in tests/ are the consent-stack gates. Anything
+      # marked #[ignore] needs a live model server and stays out of CI.
+      - name: Test
+        run: cargo test
+
+  web:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build

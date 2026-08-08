@@ -43,6 +43,8 @@ jobs:
             echo '--fail-on-vuln'
             echo EOF
           } >> "$GITHUB_OUTPUT"
-      - uses: google/osv-scanner-action@9a498708959aeaef5ef730655706c5a1df1edbc2 # v2.3.8
+      # The action lives in a subdirectory. The repo root holds a metadata-only
+      # action.yml with no `runs:`, which fails at load with a confusing error.
+      - uses: google/osv-scanner-action/osv-scanner-action@9a498708959aeaef5ef730655706c5a1df1edbc2 # v2.3.8
         with:
           scan-args: ${{ steps.args.outputs.value }}

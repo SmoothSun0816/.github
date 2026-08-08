@@ -10,6 +10,10 @@ on:
 
 permissions:
   contents: read
+  # On a pull_request event gitleaks-action lists the PR's commits via the API.
+  # Without this it gets a 403 and dies on an unhandled rejection, which reads
+  # as "secret found" when it means "could not look".
+  pull-requests: read
 
 jobs:
   secrets:
@@ -25,6 +29,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # GITLEAKS_LICENSE is only required for GitHub Organizations.
           # Personal accounts need nothing.
+          # Findings belong in the job log, which is already blocking. Writing
+          # them back as PR comments would need pull-requests: write, and a
+          # leaked secret is not something to paste into a comment thread.
+          GITLEAKS_ENABLE_COMMENTS: false
 
   audit:
     name: Dependency audit (critical, prod only)

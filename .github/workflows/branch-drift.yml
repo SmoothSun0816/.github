@@ -13,9 +13,14 @@ on:
         type: string
         default: 'dev'
 
+# contents: read only. This job compares two refs and fails; it never files an
+# issue, and it previously asked for issues: write anyway. On a repo whose
+# default workflow token is read-only that unused request is an escalation, and
+# a called workflow may not hold more than its caller — so it would have died as
+# startup_failure, which reports no check runs at all. Add issues: write back
+# here (and in every caller's stub) if this ever does open an issue.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   drift:

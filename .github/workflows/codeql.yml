@@ -12,6 +12,21 @@ on:
         type: string
         default: 'javascript-typescript'
 
+# CALLERS MUST GRANT actions: read and security-events: write.
+#
+# The analyze job needs security-events: write to upload its SARIF. A called
+# workflow can never hold more than its caller, so on a repo whose default
+# workflow token is read-only that is an escalation and the run dies as
+# startup_failure — which emits NO check runs at all, so the job appears absent
+# rather than red. The stub must carry:
+#
+#   permissions:
+#     contents: read
+#     actions: read
+#     security-events: write
+#
+# This has never bitten because CodeQL is paywalled on private repos and every
+# repo here uses sast.yml instead — the bug was latent, not absent.
 permissions:
   contents: read
 

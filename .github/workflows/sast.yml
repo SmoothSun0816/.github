@@ -50,14 +50,22 @@ jobs:
           BASELINE: ${{ inputs.baseline-commit }}
         run: |
           set -euo pipefail
-          ARGS=""
-          for c in $CONFIGS; do ARGS="$ARGS --config=$c"; done
+          # An array, not a string. Building a flag list by concatenation only
+          # works while nothing in it contains a space, and it then relies on
+          # word-splitting an unquoted expansion to take it apart again — which
+          # is also what shellcheck flags (SC2086). The array passes each flag
+          # as exactly one argument, whatever is in it.
+          ARGS=()
+          # $CONFIGS is deliberately unquoted here: it is a space-separated list
+          # of ruleset names and splitting it is the point.
+          # shellcheck disable=SC2086
+          for c in $CONFIGS; do ARGS+=(--config="$c"); done
           # Ratchet: with a baseline, only findings introduced AFTER it block.
           # Existing debt stays visible in the weekly report but does not stop
           # a merge - which is what makes adopting an old repo survivable.
           if [ -n "$BASELINE" ]; then
-            ARGS="$ARGS --baseline-commit=$BASELINE"
+            ARGS+=(--baseline-commit="$BASELINE")
             echo "Ratcheted against baseline $BASELINE"
           fi
           # --error: non-zero exit on findings. --severity: blocking tier only.
-          semgrep scan $ARGS --severity="$SEVERITY" --error --metrics=off
+          semgrep scan "${ARGS[@]}" --severity="$SEVERITY" --error --metrics=off

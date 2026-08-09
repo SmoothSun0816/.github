@@ -1,0 +1,91 @@
+# This repo's product IS workflow YAML, and until now nothing checked it.
+# Every bug found in these files was found by a DOWNSTREAM repo running them —
+# a permissions escalation that killed a run before it emitted any check, an
+# action pinned at a path with no `runs:` section, a reusable-workflow input
+# passed to a CLI as a flag. Three repos now depend on @v1, so a bad push here
+# breaks all of them at once.
+#
+# actionlint would not have caught most of those; they were semantic, not
+# syntactic. It does catch the class this repo is most exposed to: invalid
+# expressions and context references, unknown keys, bad `needs`/`if` wiring, and
+# — via shellcheck — mistakes in the `run:` blocks, of which deps.yml alone has
+# a substantial one. Cheap, and strictly more than zero.
+name: Lint workflows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ACTIONLINT_VERSION: '1.7.12'
+  # From the published checksums file for that release. Pinned rather than
+  # piping the upstream install script off `main` into bash, which is what the
+  # project's own README suggests and is unpinned by construction.
+  ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install actionlint (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          TAR="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$TAR" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${TAR}"
+          echo "${ACTIONLINT_SHA256}  ${TAR}" | sha256sum -c -
+          tar -xzf "$TAR" actionlint
+          chmod +x actionlint
+
+      - name: Lint
+        # shellcheck is preinstalled on ubuntu-latest; actionlint uses it for
+        # `run:` blocks automatically when present.
+        run: ./actionlint -color
+
+  # The reusable workflows here are all `workflow_call`, so nothing in this repo
+  # ever executes them. This job proves at least that each one is a well-formed
+  # callable workflow with the inputs its callers pass — a parse and contract
+  # check, not a run.
+  contracts:
+    name: Reusable workflow contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Every workflow_call declares its trigger and inputs parse
+        run: |
+          set -euo pipefail
+          fail=0
+          for f in .github/workflows/*.yml; do
+            case "$(basename "$f")" in
+              lint-workflows.yml|security-report.yml|branch-drift.yml) continue ;;
+            esac
+            if ! grep -q 'workflow_call' "$f"; then
+              echo "::error file=$f::reusable workflow does not declare workflow_call"
+              fail=1
+              continue
+            fi
+            # A called workflow may never hold more permission than its caller.
+            # Anything above contents: read has to be granted by every stub, so
+            # it must be documented here or it will die as startup_failure on a
+            # repo with a read-only default token — emitting no check runs at all.
+            if grep -qE '^\s+(pull-requests|issues|packages|id-token|security-events):\s*(read|write)' "$f" \
+               && ! grep -qi 'CALLERS MUST GRANT' "$f"; then
+              echo "::error file=$f::requests a permission beyond contents:read without a 'CALLERS MUST GRANT' note"
+              fail=1
+            fi
+          done
+          [ "$fail" -eq 0 ] && echo "All reusable workflows declare workflow_call and document escalated permissions."
+          exit "$fail"

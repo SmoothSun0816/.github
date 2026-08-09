@@ -9,6 +9,14 @@ on:
       override-label:
         type: string
         default: 'infra-change'
+      extra-paths:
+        type: string
+        description: |
+          Extra regex alternatives appended to the protected set, pipe-separated
+          and anchored at the start of the path - e.g. 'tools/eslint/|nx\.json'.
+          The default list is the house convention; a repo that keeps its ADRs
+          somewhere else, or has its own load-bearing files, adds them here.
+        default: ''
 
 permissions:
   contents: read
@@ -28,10 +36,17 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           OVERRIDE: ${{ inputs.override-label }}
+          EXTRA: ${{ inputs.extra-paths }}
         run: |
           set -euo pipefail
           CHANGED=$(git diff --name-only "$BASE" "$HEAD")
-          PROTECTED=$(echo "$CHANGED" | grep -E '^(\.github/|migrations/|docs/adr/|\.env|CODEOWNERS|renovate\.json)' || true)
+          # -i because the house convention is docs/adr/ and repos in the wild
+          # write docs/ADRs/. A case-sensitive match let ADR edits through
+          # unlabelled, which is the one thing this gate exists to stop.
+          PATTERN='^(\.github/|migrations/|docs/adr[s]?/|\.env|CODEOWNERS|renovate\.json'
+          if [ -n "$EXTRA" ]; then PATTERN="$PATTERN|$EXTRA"; fi
+          PATTERN="$PATTERN)"
+          PROTECTED=$(echo "$CHANGED" | grep -iE "$PATTERN" || true)
           if [ -z "$PROTECTED" ]; then
             echo "No protected paths touched."
             exit 0

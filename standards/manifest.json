@@ -1,0 +1,60 @@
+{
+  "$comment": "What a consuming repo's CALLER STUBS must look like. Not repo completeness - adopt/scripts/audit-repo.mjs covers that at adoption time. This covers the blind spot @v1 cannot reach.",
+  "standard": "1.0",
+  "updated": "2026-08-10",
+  "checks": [
+    {
+      "id": "scheduled-stub-present",
+      "title": "A scheduled.yml stub exists",
+      "kind": "fileExists",
+      "path": ".github/workflows/scheduled.yml",
+      "why": "Without it the whole non-blocking security tier never runs. Two repos lacked this file entirely and nothing noticed; the first run on one of them surfaced 15 high and 10 moderate advisories.",
+      "fix": "Add a scheduled.yml stub calling security-report.yml@v1, with permissions: { contents: read, issues: write } on the job."
+    },
+    {
+      "id": "report-permissions",
+      "title": "Every stub calling security-report.yml grants issues: write",
+      "kind": "pairedMatch",
+      "trigger": "security-report\\.yml@",
+      "require": "issues:\\s*write",
+      "why": "security-report.yml files its findings as an issue, and a called workflow can never hold more permission than its caller. On a read-only default token the run dies as startup_failure, which emits NO check runs at all - so nothing goes red and the absence is invisible. This ran undetected for months on two repos.",
+      "fix": "Add permissions: { contents: read, issues: write } to the job that calls security-report.yml. Job level, not workflow level."
+    },
+    {
+      "id": "security-permissions",
+      "title": "Every stub calling security.yml grants pull-requests: read",
+      "kind": "pairedMatch",
+      "trigger": "workflows/security\\.yml@",
+      "require": "pull-requests:\\s*read",
+      "why": "gitleaks lists the PR's commits through the API. Same escalation rule, same startup_failure, same invisible failure mode as report-permissions.",
+      "fix": "Add permissions: { contents: read, pull-requests: read } to the job that calls security.yml."
+    },
+    {
+      "id": "protected-paths-label-events",
+      "title": "protected-paths stub reacts to label changes",
+      "kind": "fileMatches",
+      "path": ".github/workflows/protected-paths.yml",
+      "pattern": "types:\\s*\\[[^\\]]*\\blabeled\\b",
+      "onlyIfExists": true,
+      "why": "on: pull_request: defaults to opened/synchronize/reopened. Without `labeled`, adding infra-change - the one action the gate's own failure message tells you to take - triggers nothing, and re-running replays the original label-less payload and fails identically. With the check required and no bypass actor, that is a trapped PR.",
+      "fix": "Set types: [opened, synchronize, reopened, labeled, unlabeled] on the pull_request trigger."
+    },
+    {
+      "id": "reusable-refs-pinned",
+      "title": "Reusable workflow calls are pinned to @v1 or a SHA",
+      "kind": "noFileMatches",
+      "pattern": "/\\.github/\\.github/workflows/[A-Za-z0-9_.-]+@(?!v1\\b)(?![0-9a-f]{40}\\b)",
+      "why": "A stub pointing at @main takes every change the moment it lands, including the ones that have not been tested against a consumer yet. @v1 is the reviewed, retagged surface.",
+      "fix": "Repoint the `uses:` to @v1. Use @main only temporarily, to test a workflow change on one repo before moving the tag."
+    },
+    {
+      "id": "drift-coverage",
+      "title": "A repo with both main and dev watches for drift",
+      "kind": "anyFileMatches",
+      "pattern": "branch-drift\\.yml@",
+      "when": { "branchesInclude": ["main", "dev"] },
+      "why": "A hotfix straight to main does not exist in dev, and the next release silently reverts it. Only repos that actually have both branches are asked for this.",
+      "fix": "Add a job calling branch-drift.yml@v1 - either its own stub or a job inside scheduled.yml."
+    }
+  ]
+}

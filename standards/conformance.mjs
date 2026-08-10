@@ -133,6 +133,28 @@ function evaluate(check) {
         : { ok: false, detail: `No workflow matches \`${check.pattern}\`.` };
     }
 
+    // At most one directory under `parent` may match `namePattern`. Matching is
+    // done against real directory entries rather than by probing paths, because
+    // probing is wrong on a case-insensitive filesystem: existsSync('docs/adr')
+    // is true on Windows when only docs/ADRs exists, which would report a split
+    // that is not there.
+    case 'atMostOneDirMatching': {
+      const parent = join(REPO, check.parent);
+      let found = [];
+      try {
+        const re = new RegExp(check.namePattern, 'i');
+        found = readdirSync(parent, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && re.test(e.name))
+          .map((e) => `${check.parent}/${e.name}`);
+      } catch {
+        return { ok: true, skipped: `no ${check.parent}/ directory` };
+      }
+      if (found.length === 0) return { ok: true, skipped: `nothing under ${check.parent}/ matches` };
+      return found.length === 1
+        ? { ok: true }
+        : { ok: false, detail: `${found.length} of them: ${found.map((f) => `\`${f}\``).join(', ')}.` };
+    }
+
     case 'noFileMatches': {
       const re = new RegExp(check.pattern, 'gm');
       const hits = [];

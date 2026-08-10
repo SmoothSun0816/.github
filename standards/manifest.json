@@ -1,6 +1,6 @@
 {
   "$comment": "What a consuming repo's CALLER STUBS must look like. Not repo completeness - adopt/scripts/audit-repo.mjs covers that at adoption time. This covers the blind spot @v1 cannot reach.",
-  "standard": "1.1",
+  "standard": "1.2",
   "updated": "2026-08-10",
   "checks": [
     {
@@ -46,6 +46,15 @@
       "pattern": "/\\.github/\\.github/workflows/[A-Za-z0-9_.-]+@(?!v1\\b)(?![0-9a-f]{40}\\b)",
       "why": "A stub pointing at @main takes every change the moment it lands, including the ones that have not been tested against a consumer yet. @v1 is the reviewed, retagged surface.",
       "fix": "Repoint the `uses:` to @v1. Use @main only temporarily, to test a workflow change on one repo before moving the tag."
+    },
+    {
+      "id": "adr-single-location",
+      "title": "Decisions live in exactly one directory",
+      "kind": "atMostOneDirMatching",
+      "parent": "docs",
+      "namePattern": "^(adrs?|architecture-decisions|decisions|design-decisions)$",
+      "why": "A repo that predates the standard tends to accumulate two of these, each with its own naming and numbering. Nothing is unguarded - protected-paths matches them all - but the decision log stops being searchable, and a reader has to already know the history to know where to look. kinkwriter had exactly this: one directory with one file, another with everything the story artifacts referenced.",
+      "fix": "Pick the directory the rest of the repo already references, move the others into it, and leave the abandoned path in CODEOWNERS and extra-paths as a tombstone so re-creating the split trips the gate. Rename files; never rewrite a decided ADR's contents."
     },
     {
       "id": "docker-verify-wired",

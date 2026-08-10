@@ -43,7 +43,13 @@ jobs:
           # -i because the house convention is docs/adr/ and repos in the wild
           # write docs/ADRs/. A case-sensitive match let ADR edits through
           # unlabelled, which is the one thing this gate exists to stop.
-          PATTERN='^(\.github/|migrations/|docs/adr[s]?/|\.env|CODEOWNERS|renovate\.json'
+          # .husky/ and .gitleaks.toml are here because on a private repo they
+          # ARE the secret scanning. The pre-commit hook is the stand-in for
+          # GitHub's paywalled push protection, and .gitleaks.toml is the
+          # allowlist both it and security.yml read - so a single entry there
+          # silences the scanner locally and in CI at once, in a file nobody
+          # reviews twice. The hook's own error message tells you to edit it.
+          PATTERN='^(\.github/|\.husky/|\.gitleaks\.toml|migrations/|docs/adr[s]?/|\.env|CODEOWNERS|renovate\.json'
           if [ -n "$EXTRA" ]; then PATTERN="$PATTERN|$EXTRA"; fi
           PATTERN="$PATTERN)"
           PROTECTED=$(echo "$CHANGED" | grep -iE "$PATTERN" || true)

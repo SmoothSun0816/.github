@@ -1,159 +1,184 @@
-# ADR-0002: Container hosting is chosen for exit cost, not features
+# ADR-0002: Two classes of container, and hosting chosen for exit cost
 
 **Status:** Proposed
 **Date:** 2026-08-10
-**Review by:** Before the first paying user, or the first time a provider asks a
-question about content — whichever comes first.
+**Review by:** Before the first paying user, or before the first appliance image
+is published to anyone outside the team — whichever comes first.
 
 ## Context
 
-ADR-0001 decided how Docker enters the standard and deliberately left where
-containers run to this one. There is now a real workload to host.
+ADR-0001 decided how Docker enters the standard and left where containers run to
+this one. Reading `kinkwriter`'s product specs rather than its scaffold changes
+the question, because there is not one container story here. There are two, and
+they have almost nothing in common.
 
-`kinkwriter` is an end-to-end encrypted writing tool. Its architecture already
-separates an `edge` layer from a `plaintext-zone` layer, `crypto` holds a
-libsignal monopoly, and a `sentinel-egress` CI gate exists to police what leaves
-the plaintext zone. The server-side plaintext work is FastAPI plus Celery: an
-inference router proxy and media handling. There is no GPU requirement, because
-**inference is on-device by default** with a cloud provider as fallback —
-`featherless.ai` is the current candidate.
+**What `kinkwriter` actually is.** An end-to-end encrypted writing platform where
+the server cannot read story ciphertext. Context assembly happens on the client
+precisely because of that: the client decrypts, assembles the prompt in memory,
+and calls the model. The hosted backend holds account metadata, subscription
+state and ciphertext it cannot open.
 
-Three constraints decide this, and only the first is technical:
+**Inference has three modes**, in descending order of exposure:
 
-**1. The plaintext zone is the crown jewel.** It is the one place decrypted user
-writing exists on infrastructure you control. Everything else in the system is
-built to keep plaintext away from servers; this is the exception, and it should
-be treated as one.
+| Mode | Where the prompt is decrypted | Who else sees it |
+|---|---|---|
+| Cloud (current default) | KinkWriter's proxy | OpenAI or Anthropic |
+| Featherless | KinkWriter's proxy | Featherless, which states it does not log prompts |
+| Local | The couple's own hardware | Nobody — traffic never touches KinkWriter infrastructure |
 
-**2. Acceptable-use policy is an availability risk, not a footnote.** This is
-adult creative writing. It is lawful, and it is also restricted or prohibited by
-the acceptable-use policies of several major clouds and most hosted-inference
-APIs. Enforcement at that tier is not a warning and a grace period; it is
-account-level suspension, frequently without warning and occasionally taking
-unrelated services on the same account with it. A platform decision that ignores
-this optimises latency and price against a risk that can end the product in an
-afternoon.
+**Local is an appliance, not a deployment.** `KinkWriter Local` is server-side
+software the couple installs on hardware they own — a mini PC, a Mac Mini, or a
+NAS. It is distributed as `.dmg`, `.exe`, `.deb`/`.rpm`, **and a Docker image**.
+It binds to the LAN only; remote access is Tailscale or Cloudflare Tunnel, and
+that traffic never passes through KinkWriter's infrastructure. Models are
+downloaded by the appliance directly; KinkWriter is not in the model supply
+chain.
 
-**3. The owner has not decided on jurisdiction, and has no budget ceiling yet.**
-Both of those are luxuries that expire. Residency becomes expensive to change
-the day there are users; "no budget constraint" ends at the first invoice.
+So the two classes are:
+
+- **Class A — services you operate.** The account/sync backend, and the
+  inference proxy. These you deploy, patch and can roll back within minutes.
+- **Class B — the appliance image you publish.** Runs on hardware you do not
+  own, on home networks you cannot reach, updated when the user decides to
+  update. You cannot patch it. You can only ship a new one and hope.
+
+ADR-0001 deferred image signing and SBOM attestation on the stated grounds that
+this is "a solo project with no external consumers of its images". **That premise
+is false**, and was false when written — Class B exists in the spec. This ADR
+corrects it rather than editing a decided record.
 
 ## Decision
 
-**Choose container hosting on exit cost. Treat every provider as temporary.**
+### Class A — hosting chosen for exit cost
 
-Concretely, four rules:
+1. **Plain OCI containers only.** No provider-specific runtime primitives. The
+   test: the whole thing comes up under `docker compose up` on a laptop. That is
+   the local dev story, the disaster-recovery plan, and the proof the exit is
+   real, all at once.
+2. **The data layer does not live on the compute host**, so losing compute is a
+   redeploy rather than a migration.
+3. **The inference proxy is its own deployable.** It is the single place
+   plaintext exists on infrastructure you control, and it must not be
+   co-located with the account and sync services that are deliberately unable to
+   read anything. Different blast radius, different secrets, different egress
+   allowlist.
+4. **Verify the acceptable-use policy in writing before committing**, for the
+   host and for each inference provider, quoting the clause with a date. This is
+   lawful adult content that several major clouds restrict, where enforcement is
+   account-level suspension rather than a warning.
+5. **Default to EU regions**, recorded per project. Residency is cheapest to be
+   right about now and most expensive to fix once there are users.
 
-1. **Plain OCI containers only.** No provider-specific runtime primitives for
-   anything in the plaintext zone — no proprietary function runtimes, no
-   platform-only queue or cron bindings, no build systems that exist on one
-   host. The test: the whole plaintext zone must come up under
-   `docker compose up` on a laptop. That is simultaneously the local dev story,
-   the disaster-recovery plan, and the proof that the exit is real.
+Vercel keeps the web edge under decision 7 and never touches plaintext.
 
-2. **The data layer is provider-independent from day one.** Postgres and Redis
-   come from services that are not the compute host, so losing the compute host
-   is a redeploy and not a migration. Compute is the thing most likely to be
-   taken away from you, and it is also the cheapest thing to move — but only if
-   the state does not move with it.
+### Class B — the appliance image is a supplied product
 
-3. **Exactly one sanctioned cloud inference provider at a time**, named in the
-   project's own ADR, reached only through the router proxy, and on the
-   sentinel-egress allowlist. Adding a second provider is an ADR, not a config
-   change, because each one is another organisation whose content policy applies
-   to decrypted user writing.
+6. **Published images are signed, with an SBOM and build provenance.** Cosign
+   plus SLSA provenance from the publishing workflow. This is not ceremony: the
+   image runs unattended on a stranger's home network, and the only thing
+   standing between a typosquatted registry tag and their bedroom is whether the
+   signature verifies.
+7. **A published image is minimal and non-root**, with no build toolchain, no
+   package manager, and no shell it does not need. Every megabyte is attack
+   surface you cannot patch.
+8. **A documented update path, and a documented end-of-support date.** Class B
+   CVEs cannot be hot-fixed. If there is no way to tell users to update and no
+   date after which an image is known-stale, then old versions run forever and
+   are indistinguishable from current ones.
+9. **Publishing requires `packages: write` and is a separate workflow from
+   `verify-docker.yml`.** Building and scanning is not publishing; only tagged
+   releases publish.
 
-4. **Verify the acceptable-use policy in writing before committing**, for both
-   the compute host and the inference provider, and record the date and the
-   quoted clause in the project ADR. Re-check at the review trigger above.
+### One sanctioned cloud provider at a time
 
-**Default provider for new container workloads: an EU-region managed container
-host, recorded per project.** EU because a privacy-forward product with likely
-UK/EU users should not have to argue about GDPR later, and because residency is
-the constraint that is cheapest to be right about now and most expensive to fix
-after launch. Each project names its actual provider in its own ADR; the
-standard requires the four rules above, not a particular logo.
-
-**Vercel keeps the web edge and never touches plaintext.** It stays the deploy
-target for the `edge` layer, under decision 7 exactly as written.
+10. **Each inference provider is named in the project's own ADR**, reached only
+    through the proxy, and on the sentinel-egress allowlist. Adding one is an
+    ADR, not a config change — each is another organisation whose content policy
+    and retention policy apply to decrypted user writing.
 
 ## Alternatives considered
 
 | Option | Why not |
 |---|---|
-| Pick the best provider on features and price now | The dominant risk here is not performance, it is being ejected. Optimising the wrong variable. |
-| Google Cloud Run / Azure Container Apps | Excellent products with acceptable-use policies that make this category of content a live termination risk, on accounts that often hold unrelated services. |
-| A raw VPS you administer (Hetzner et al.) | Cheapest, EU, single-tenant, and gives real egress control via host firewall — genuinely attractive. Rejected as the *default* because PREREQUISITES is explicit that a solo project does not need a server to babysit, and patching, backups and uptime become your problem forever. Named as the standing fallback if a managed host ejects you: rule 1 is what makes that a weekend rather than a rewrite. |
-| Self-host inference on GPU | No longer required. Inference is on-device by default; a cloud fallback covers users without capable hardware, at a fraction of always-on GPU cost. Revisit only if on-device proves unviable. |
-| Keep everything on Vercel | A FastAPI/Celery plaintext zone is not a Next.js route. Not available. |
-| Multi-cloud from day one | Solo project. Two of everything to maintain, to buy the same portability that rule 1 buys for free. |
+| One container policy for both classes | They differ in the only dimension that matters: whether you can fix a mistake. Class A rolls back in minutes; Class B is on someone else's NAS until they choose to update. Treating them alike either over-engineers A or under-protects B. |
+| Skip signing and SBOM for the appliance | ADR-0001's reasoning, on a premise that is not true. Users pull an image and run it with access to their home network and their most private writing. Unsigned distribution is the wrong default at any team size. |
+| Pick the Class A host on features and price | The dominant risk is ejection, not latency. Optimising the wrong variable. |
+| Google Cloud Run / Azure Container Apps | Good products whose acceptable-use policies make this content category a live termination risk, often on accounts holding unrelated services. |
+| A VPS you administer | Cheapest, EU, single-tenant, and the only realistic way to get true runtime egress allowlisting via host firewall. Rejected as *default* because PREREQUISITES is explicit that a solo project should not be babysitting a server. Named as the standing fallback — rule 1 makes that a weekend, not a rewrite. |
+| Self-host inference for Class A | Unnecessary. Heavy compute is either on the couple's appliance or at Featherless. The proxy is I/O-bound. |
+| Ship only native installers, no Docker image | The spec already promises a Docker image for NAS users, and NAS owners are exactly the audience most likely to self-host. Removing it is a product decision, not an infrastructure one. |
 
 ## Consequences
 
-**Easier.** Provider ejection becomes an incident, not an extinction event. Local
-development and production are the same artefacts. Nothing in the plaintext zone
-depends on a vendor's control plane.
+**Easier.** Provider ejection becomes an incident rather than an extinction
+event. Local development and production are the same artefacts. The proxy's
+blast radius is bounded by being its own deployable.
 
-**Harder, and this is the half that will bite:**
+**Harder, and this is the half that matters:**
 
-- **Decision 7 does not survive the trip, and this ADR does not fully replace
-  it.** The `dev` branch pinned to a Vercel domain with branch-scoped
-  environment variables is a Vercel mechanism. Container hosts have their own
-  preview story or none at all. Any project spanning both now has **two deploy
-  targets, two sets of environment variables, and two places a secret can be
-  wrong** — and the second one has no equivalent of Vercel's branch scoping to
-  stop a dev secret reaching production. Until a project writes down how its
-  container previews work, it does not have previews.
+- **You are now a software supplier, with the obligations that implies.** A
+  critical CVE in a published appliance image cannot be fixed by you. It is
+  fixed when each user updates. That means a real release channel, real version
+  reporting, and an honest end-of-support policy — none of which exist yet, and
+  all of which are ongoing work rather than one-time setup.
 
-- **Portability is a tax you pay continuously.** The managed queue, the managed
-  cron, the one-click integration — each will be more convenient than the
-  portable option, every single time, and each is a small payment against the
-  exit. Rule 1 will feel like pedantry right up until the afternoon it is the
-  only reason the product still exists.
+- **Decision 7 does not survive, and this ADR does not replace it.** Container
+  hosts have no equivalent of Vercel's branch-scoped environment variables. A
+  project spanning both has two deploy targets and two places a secret can be
+  wrong, and only one of them has a mechanism to stop a dev secret reaching
+  production. Until a project writes down how its container previews work, it
+  does not have previews.
 
-- **Runtime egress control is not solved by this ADR.** `sentinel-egress` is a
-  CI gate: it proves the code does not reach where it should not. It does not
-  stop a running container making an outbound connection. Managed container
-  hosts generally do not offer per-app egress allowlisting; a VPS does. So today
-  the allowlist is enforced in the router proxy and verified in CI, which means
-  **a dependency with a network side effect could exfiltrate plaintext without
-  tripping anything**. That is a real, named gap, and it is the strongest
-  argument for the VPS fallback becoming the default later.
+- **`sentinel-egress` cannot stop runtime egress.** It is a CI gate: it proves
+  the *code* does not reach where it should not. It cannot stop a running
+  container opening a socket. Managed hosts generally do not offer per-app
+  egress allowlisting; a VPS does. So today the allowlist is enforced in the
+  proxy and verified in CI, which means **a dependency with a network side
+  effect could exfiltrate plaintext without tripping anything**. This is the
+  strongest argument for the VPS fallback eventually becoming the default, and
+  it is worse for the proxy than for anything else because the proxy is where
+  plaintext lives.
 
-- **"No jurisdiction requirement" is a decision being made by default.** Choosing
-  EU now costs nothing. Discovering you needed it after launch costs a
-  migration of the exact data you least want to move twice.
+- **Portability is a continuous tax.** The managed queue and the one-click
+  integration will be more convenient than the portable option every single
+  time. Rule 1 feels like pedantry right up until the afternoon it is the only
+  reason the product still exists.
 
-**Live with:** managed container hosting is more expensive per unit of compute
-than a VPS, and the plaintext zone will be the least elastic part of the system.
+- **Tailscale is in the appliance's remote path.** Not in the plaintext path —
+  traffic is encrypted and never touches KinkWriter — but it is a third party
+  the product recommends, and its availability becomes part of the couple's
+  experience of a feature marketed on independence.
+
+**Live with:** managed container hosting costs more per unit of compute than a
+VPS, and Class B releases are slower and more ceremonious than Class A deploys.
 
 ## Security implications
 
-The plaintext zone is where end-to-end encryption stops being end-to-end. Every
-other decision in this product exists to keep decrypted writing off servers;
-this workload is the deliberate exception, and hosting it is therefore a
-security decision that happens to look like an ops decision.
+**The proxy is where end-to-end stops being end-to-end.** Every other decision in
+this product exists to keep decrypted writing off servers; the proxy is the
+deliberate exception, and the spec already commits to disclosing that to users.
+Rule 3 exists so that the exception is one small, separately-deployed, separately
+-scoped service rather than a property of the whole backend.
 
-**What the host can see.** Any managed host can, in principle, read the memory
-and disk of your containers. No provider tier changes that; single-tenant
-hardware narrows it, encryption at rest does not (the host holds the keys). The
-honest mitigation is minimising what is in the zone and how long it stays:
-process, do not store; no plaintext in logs; no plaintext in error reporting.
-Sentry is in this stack and will happily capture a stack frame containing user
-text unless it is configured not to.
+**What the host can see.** Any managed host can in principle read the memory and
+disk of your containers. No tier changes that; encryption at rest does not, since
+the host holds the keys. The honest mitigation is minimising residency: process,
+never store, never log. Sentry is in this stack and will capture a stack frame
+containing user text unless configured not to — that configuration is
+load-bearing, not hygiene.
 
-**What leaves the zone.** Cloud fallback inference sends decrypted writing to a
-third party. That is not a leak, it is the feature — but it means the sanctioned
-provider is part of the trust boundary and its retention and training policy is
-part of your security posture. Rule 3 keeps that boundary countable at exactly
-one.
+**Class B is a supply-chain surface pointed at people's homes.** An appliance
+image is unattended software with LAN access, running next to everything else on
+a home network, holding the decrypted output of the most private thing the
+product does. Signing, provenance and a minimal base are proportionate to that,
+and the "solo project" argument for skipping them confuses the size of the team
+with the size of the consequence.
 
-**Content policy as a security property.** Unusually, the acceptable-use policy
-is a security control here: a provider that terminates the account destroys
-availability, and a rushed emergency migration of the plaintext zone is exactly
-the circumstance in which a mistake exposes data. Rules 1 and 2 exist so that
-migration can be boring.
+**Content policy is a security property here.** A provider that terminates the
+account destroys availability, and a rushed emergency migration of the plaintext
+proxy is exactly the circumstance in which a mistake exposes data. Rules 1 and 2
+exist so that migration can be boring.
 
-Not addressed: confidential computing / enclaves for the plaintext zone. Real,
-and disproportionate for a solo pre-launch product. Revisit if the zone ever
-holds plaintext at rest rather than in flight.
+Not addressed: confidential computing for the proxy. Real, and disproportionate
+while the proxy holds plaintext only in flight. Revisit if it ever holds it at
+rest.

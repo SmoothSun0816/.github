@@ -1,6 +1,6 @@
 {
   "$comment": "What a consuming repo's CALLER STUBS must look like. Not repo completeness - adopt/scripts/audit-repo.mjs covers that at adoption time. This covers the blind spot @v1 cannot reach.",
-  "standard": "1.2",
+  "standard": "1.3",
   "updated": "2026-08-10",
   "checks": [
     {
@@ -46,6 +46,14 @@
       "pattern": "/\\.github/\\.github/workflows/[A-Za-z0-9_.-]+@(?!v1\\b)(?![0-9a-f]{40}\\b)",
       "why": "A stub pointing at @main takes every change the moment it lands, including the ones that have not been tested against a consumer yet. @v1 is the reviewed, retagged surface.",
       "fix": "Repoint the `uses:` to @v1. Use @main only temporarily, to test a workflow change on one repo before moving the tag."
+    },
+    {
+      "id": "structure-wired",
+      "title": "Structural budgets are measured",
+      "kind": "anyFileMatches",
+      "pattern": "workflows/structure\\.yml@",
+      "why": "ADR-0003. Nothing fails when a file grows by 40 lines, which is exactly how one reaches 5,048. The check is harmless before a baseline exists - it measures and reports, and cannot fail a build - so there is no reason for a repo not to be running it and collecting the numbers.",
+      "fix": "Add a structure.yml stub calling structure.yml@v1. Read the reported numbers for a while, then run `node structure-check.mjs --init` in the repo and set a targetZeroBy date to start ratcheting."
     },
     {
       "id": "adr-single-location",

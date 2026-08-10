@@ -1,0 +1,49 @@
+# Reusable: structural budgets, ratcheted. See docs/adr/0003.
+#
+# Blocks on REGRESSION ONLY. A file already over budget is accepted debt
+# recorded in .standards-baseline.json; what is refused is that file getting
+# longer, or a new file starting over budget. ember-studio's 5,048-line
+# session.rs is fine by this gate. 5,049 is not.
+#
+# A repo with no structure baseline is measured and reported, never failed, so
+# adoption is: wire it up, read the numbers for a while, then run --init and
+# start ratcheting. Measure first, gate later - the same order the security
+# tiers were adopted in.
+#
+# contents: read only. Nothing here needs more.
+name: Structure
+
+on:
+  workflow_call:
+    inputs:
+      standards-ref:
+        type: string
+        description: 'Ref of the .github repo to read standards/ from. Keep in step with the @vN you call this at.'
+        default: 'v1'
+      file-line-budget:
+        type: string
+        description: 'Only used when the repo has no baseline yet; once one exists, its recorded budget wins.'
+        default: '500'
+
+permissions:
+  contents: read
+
+jobs:
+  structure:
+    name: No structural regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Fetch the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          ref: ${{ inputs.standards-ref }}
+          path: .standards-src
+
+      - name: Check structural budgets
+        env:
+          FILE_LINE_BUDGET: ${{ inputs.file-line-budget }}
+        run: node .standards-src/standards/structure-check.mjs

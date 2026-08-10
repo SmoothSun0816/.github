@@ -1,9 +1,19 @@
 # ADR-0003: "Not scalable" is three different problems, measured separately
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-08-10
 **Review by:** When a third repo needs structural work, or when any repo's
 budget has ratcheted to zero — whichever comes first.
+
+**Implemented by:** `.github/workflows/structure.yml`,
+`standards/structure-check.mjs`, and the `structure-wired` check in
+`standards/manifest.json`.
+
+Navigability is gated. **Coupling and testability are measured and reported but
+not gated**, because no threshold for either has been calibrated against real
+data, and a budget invented from received wisdom fights normal work and then
+gets deleted. This ADR says enforcement is earned; that rule applies to this ADR
+too. Calibrate from the fleet's reported numbers, then gate.
 
 ## Context
 

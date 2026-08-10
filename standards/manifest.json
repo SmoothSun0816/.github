@@ -1,6 +1,6 @@
 {
   "$comment": "What a consuming repo's CALLER STUBS must look like. Not repo completeness - adopt/scripts/audit-repo.mjs covers that at adoption time. This covers the blind spot @v1 cannot reach.",
-  "standard": "1.0",
+  "standard": "1.1",
   "updated": "2026-08-10",
   "checks": [
     {
@@ -46,6 +46,24 @@
       "pattern": "/\\.github/\\.github/workflows/[A-Za-z0-9_.-]+@(?!v1\\b)(?![0-9a-f]{40}\\b)",
       "why": "A stub pointing at @main takes every change the moment it lands, including the ones that have not been tested against a consumer yet. @v1 is the reviewed, retagged surface.",
       "fix": "Repoint the `uses:` to @v1. Use @main only temporarily, to test a workflow change on one repo before moving the tag."
+    },
+    {
+      "id": "docker-verify-wired",
+      "title": "A repo with a Dockerfile runs the blocking container checks",
+      "kind": "anyFileMatches",
+      "pattern": "verify-docker\\.yml@",
+      "when": { "repoContains": "Dockerfile" },
+      "why": "ADR-0001. Adding a Dockerfile silently adds an entire OS userland that no other check looks at - the dependency tier only reasons about the lockfile. Without this stub the image is never linted, its base is never checked for digest pinning, and fixable critical CVEs never block anything.",
+      "fix": "Add a verify-docker.yml stub calling verify-docker.yml@v1, with the dockerfile and context inputs if they are not at the repo root."
+    },
+    {
+      "id": "docker-report-wired",
+      "title": "A repo with a Dockerfile scans its image weekly",
+      "kind": "anyFileMatches",
+      "pattern": "docker-report\\.yml@",
+      "when": { "repoContains": "Dockerfile" },
+      "why": "ADR-0001. A base image accumulates CVEs while the repository sits completely unchanged, so pull-request scanning goes quiet exactly when a project is stable - which is when nobody is looking. This is also where criticals with no upstream fix land, since they cannot block.",
+      "fix": "Add a docker-report job to scheduled.yml calling docker-report.yml@v1, with permissions: { contents: read, issues: write }."
     },
     {
       "id": "drift-coverage",

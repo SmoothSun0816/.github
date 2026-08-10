@@ -1,0 +1,111 @@
+# Reusable, scheduled: the NON-BLOCKING half of the container tier. ADR-0001.
+#
+# verify-docker.yml blocks a pull request on criticals that have a fix. This is
+# where everything else goes: criticals with no upstream patch, and every HIGH
+# and below. Not actionable today does not mean not worth knowing.
+#
+# Weekly matters more for images than for lockfiles. A container's base image
+# accumulates CVEs while the repository sits completely unchanged, so a check
+# that only runs on pull requests would go quiet exactly when a project is
+# stable - which is when nobody is looking.
+#
+# CALLERS MUST GRANT issues: write. This files its findings as an issue, and a
+# called workflow can never hold more permission than its caller; on a read-only
+# default token, omitting it kills the run as startup_failure, which emits no
+# check runs at all.
+name: Docker report (weekly)
+
+on:
+  workflow_call:
+    inputs:
+      dockerfile:
+        type: string
+        default: 'Dockerfile'
+      context:
+        type: string
+        default: '.'
+      standards-ref:
+        type: string
+        default: 'v1'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    name: Image advisories, filed as an issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Fetch the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          ref: ${{ inputs.standards-ref }}
+          path: .standards-src
+
+      - name: Build
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+        run: docker build -f "$DOCKERFILE" -t local-scan:weekly "$CONTEXT"
+
+      # exit-code 0: nothing here blocks. The report is the output.
+      - name: Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: local-scan:weekly
+          severity: 'CRITICAL,HIGH,MEDIUM,LOW'
+          ignore-unfixed: false
+          exit-code: '0'
+          format: json
+          output: trivy.json
+
+      - name: Summarise
+        id: summary
+        run: node .standards-src/standards/trivy-summary.mjs trivy.json
+
+      - name: File, update or close the image advisory issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          TOTAL: ${{ steps.summary.outputs.total }}
+        with:
+          script: |
+            const fs = require('fs');
+            const total = Number(process.env.TOTAL ?? '0');
+            const MARKER = '<!-- docker-image-advisories -->';
+            const { owner, repo } = context.repo;
+
+            const existing = (await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', per_page: 100,
+            })).data.find((i) => (i.body ?? '').includes(MARKER));
+
+            if (total === 0) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: 'No image advisories remain. Closing.',
+                });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+              }
+              core.info('Image clean; no issue to file.');
+              return;
+            }
+
+            const body = `${MARKER}\n${fs.readFileSync('docker-summary.md', 'utf8')}\n\nNon-blocking tier. Triage, do not ignore forever.`;
+            const title = `Image advisories: ${total}`;
+
+            // Updated in place rather than filed weekly. A fresh issue every
+            // Monday for the same unpatched base image is how a signal becomes
+            // noise and then gets muted.
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title, body });
+              core.info(`Updated #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({ owner, repo, title, body, labels: ['security'] });
+              core.info(`Filed #${created.data.number}.`);
+            }

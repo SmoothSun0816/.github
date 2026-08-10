@@ -14,7 +14,7 @@ signal *and* trains you to merge past checks.
 | osv-scanner | Any known vuln in the lockfile | `deps.yml` |
 | `npm audit` | Critical, production deps only | `security.yml` (`--omit=dev --audit-level=critical`) |
 | Kickoff gate | Required items unticked, or no ADR | `kickoff-gate.yml` |
-| Protected paths | Unlabelled edit to CI/migrations/ADRs/env | `protected-paths.yml` |
+| Protected paths | Unlabelled edit to CI, hooks, scanner config, migrations, ADRs or env | `protected-paths.yml` |
 
 ## Non-blocking tier — weekly issue, triage on your own time
 

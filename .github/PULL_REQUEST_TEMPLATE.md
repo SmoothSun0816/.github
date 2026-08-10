@@ -16,5 +16,6 @@
 
 ## Labels
 
-Add `infra-change` if this touches `.github/`, `migrations/`, `docs/adr/`, or `.env*`.
+Add `infra-change` if this touches `.github/`, `.husky/`, `.gitleaks.toml`,
+`migrations/`, `docs/adr/`, `.env*`, `CODEOWNERS` or `renovate.json`.
 Add `spike` only if this is throwaway work with an expiry date in the README.

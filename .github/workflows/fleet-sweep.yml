@@ -1,0 +1,125 @@
+# NOT a reusable workflow. This one runs here, in .github, on a schedule.
+#
+# conformance.yml makes every repo check itself, which closes the stub-drift
+# gap but opens a smaller one: if a repo stops calling conformance - job
+# deleted, stub removed, workflow disabled, schedule silently expired - the
+# checker goes quiet, and quiet reads as healthy. Nothing inside a repo can
+# report that the repo has stopped reporting.
+#
+# So this looks from the outside. It is the only check in the whole standard
+# that genuinely cannot be done by a repo about itself.
+#
+# ---------------------------------------------------------------------------
+# It needs a FLEET_TOKEN secret, and that is a real decision, not a formality.
+#
+# GITHUB_TOKEN is scoped to THIS repository. It cannot list your other repos and
+# cannot read a private one, so a cross-repo view needs a credential of its own.
+#
+# Create a fine-grained PAT yourself - Settings -> Developer settings -> Personal
+# access tokens -> Fine-grained. Give it the narrowest thing that works:
+#
+#   Resource owner   your account
+#   Repository access  Only select repositories -> the repos you want swept
+#   Permissions      Metadata: Read-only
+#                    Contents: Read-only      (to read .github/workflows/*)
+#                    Actions:  Read-only      (to read run history)
+#
+# Read-only throughout. It can see that a workflow exists and when it last ran.
+# It cannot push, merge, or change a setting. Add it here as the FLEET_TOKEN
+# repository secret, and set an expiry you will actually notice - the sweep
+# fails loudly when the token dies rather than reporting an all-clear.
+#
+# Note the trade-off honestly: this repo is PUBLIC, because reusable workflows
+# have to be. A secret in a public repo is safe from readers - secrets are never
+# exposed to forks or to pull_request runs from them - but it is only as safe as
+# the review on this repo's own workflows, which is why `.github/` is a
+# protected path and this branch is ruleset-protected. If you would rather not
+# have a fleet-read token here at all, run `standards/fleet-sweep.mjs` locally
+# against your own gh auth instead; identical output, nothing stored.
+# ---------------------------------------------------------------------------
+name: Fleet sweep
+
+on:
+  schedule:
+    # Tuesday, a day after the repos report on Monday, so it reads fresh data.
+    - cron: '0 8 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sweep:
+    name: Every consumer is still reporting
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Checked explicitly so a missing secret says so, rather than surfacing as
+      # an opaque 401 from the first API call.
+      - name: Confirm the fleet token is present
+        env:
+          FLEET_TOKEN: ${{ secrets.FLEET_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FLEET_TOKEN}" ]; then
+            echo "::error::FLEET_TOKEN is not set. This workflow cannot see other repositories without it - see the header of this file for exactly which read-only scopes to grant. Failing rather than reporting a healthy fleet it cannot see."
+            exit 1
+          fi
+
+      - name: Sweep
+        id: sweep
+        env:
+          GH_TOKEN: ${{ secrets.FLEET_TOKEN }}
+          FLEET_OWNER: ${{ github.repository_owner }}
+          STALE_DAYS: '10'
+        run: node standards/fleet-sweep.mjs
+
+      - name: File, update or close the fleet issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FINDINGS: ${{ steps.sweep.outputs.findings }}
+          UNREADABLE: ${{ steps.sweep.outputs.unreadable }}
+        with:
+          script: |
+            const fs = require('fs');
+            const findings = Number(process.env.FINDINGS ?? '0');
+            const unreadable = Number(process.env.UNREADABLE ?? '0');
+            const MARKER = '<!-- fleet-sweep -->';
+            const { owner, repo } = context.repo;
+
+            const existing = (await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', per_page: 100,
+            })).data.find((i) => (i.body ?? '').includes(MARKER));
+
+            // A partially blind sweep is not a clean one. Keep the issue open
+            // while anything is unreadable, or "0 findings" would be read as
+            // "0 problems" when it actually means "could not look".
+            if (findings === 0 && unreadable === 0) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: 'Every consumer is reporting again. Closing.',
+                });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+                core.info(`Closed #${existing.number}.`);
+              } else {
+                core.info('Fleet healthy; no issue to file.');
+              }
+              return;
+            }
+
+            const body = `${MARKER}\n${fs.readFileSync('fleet-summary.md', 'utf8')}`;
+            const title = findings > 0
+              ? `Fleet sweep: ${findings} repo${findings === 1 ? '' : 's'} not reporting`
+              : `Fleet sweep: ${unreadable} repo${unreadable === 1 ? '' : 's'} unreadable`;
+
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title, body });
+              core.info(`Updated #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({ owner, repo, title, body });
+              core.info(`Filed #${created.data.number}.`);
+            }

@@ -69,8 +69,13 @@ jobs:
           set -euo pipefail
           fail=0
           for f in .github/workflows/*.yml; do
+            # Not everything in here is reusable any more. lint-workflows and
+            # fleet-sweep are this repo's OWN CI and run on their own triggers;
+            # asserting workflow_call on them would be asserting they are
+            # something they are deliberately not.
             case "$(basename "$f")" in
-              lint-workflows.yml|security-report.yml|branch-drift.yml) continue ;;
+              lint-workflows.yml|fleet-sweep.yml) continue ;;
+              security-report.yml|branch-drift.yml) continue ;;
             esac
             if ! grep -q 'workflow_call' "$f"; then
               echo "::error file=$f::reusable workflow does not declare workflow_call"

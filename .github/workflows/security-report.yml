@@ -5,6 +5,24 @@ name: Security report (weekly)
 
 on:
   workflow_call:
+    # Mirrors security.yml. That workflow learned about pnpm and explicit Node
+    # versions when a pnpm workspace and an Nx monorepo turned up; this one did
+    # not, so the weekly report was quietly npm-only. A pnpm repo has no
+    # package-lock.json, so `npm ci` fails outright, and a repo pinning Node in
+    # its own workflow has no .nvmrc for setup-node to read - which is a hard
+    # error, not a fallback.
+    inputs:
+      package-manager:
+        type: string
+        description: '"npm" or "pnpm". A pnpm repo has no package-lock.json, so npm ci fails outright.'
+        default: 'npm'
+      node-version:
+        type: string
+        description: 'Explicit Node version. Leave empty to read node-version-file instead.'
+        default: ''
+      node-version-file:
+        type: string
+        default: '.nvmrc'
 
 permissions:
   contents: read
@@ -17,19 +35,45 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # pnpm has to exist before setup-node, or `cache: pnpm` has no store to
+      # look for and the step fails.
+      - if: ${{ inputs.package-manager == 'pnpm' }}
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version-file: '.nvmrc'
-          cache: 'npm'
-      - run: npm ci
+          # Exactly one of these may be set. node-version wins when non-empty;
+          # otherwise the file is read.
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ inputs.node-version == '' && inputs.node-version-file || '' }}
+          cache: ${{ inputs.package-manager }}
+
+      - if: ${{ inputs.package-manager == 'npm' }}
+        run: npm ci
+      - if: ${{ inputs.package-manager == 'pnpm' }}
+        run: pnpm install --frozen-lockfile
 
       - name: Full audit (all severities, incl. dev deps)
         id: audit
+        env:
+          PM: ${{ inputs.package-manager }}
         run: |
-          npm audit --json > audit.json || true
+          "$PM" audit --json > audit.json || true
           node -e "
             const a = JSON.parse(require('fs').readFileSync('audit.json','utf8'));
-            const m = a.metadata?.vulnerabilities ?? {};
+            const m = a.metadata?.vulnerabilities;
+            // pnpm audit follows npm's v6 shape, so metadata.vulnerabilities is
+            // expected from both. If it is ever absent - a format change, or an
+            // audit that failed and left us partial JSON - fail loudly. The old
+            // code defaulted to {}, which reports 'No advisories this week' and
+            // is indistinguishable from a clean repo. A silent all-clear is the
+            // worst possible output for this workflow.
+            if (!m) {
+              console.error('audit JSON has no metadata.vulnerabilities - refusing to report a false all-clear');
+              console.error(JSON.stringify(a).slice(0, 500));
+              process.exit(1);
+            }
             const total = Object.values(m).reduce((s,n)=>s+n,0);
             const body = total === 0
               ? 'No advisories this week.'

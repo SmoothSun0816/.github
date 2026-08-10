@@ -1,0 +1,119 @@
+# Reusable, scheduled: does this repo's CALLER STUBS still match the standard?
+#
+# @v1 propagates the insides of these reusable workflows. It does not propagate
+# the stubs that call them - not whether a stub exists, not its `on:` triggers,
+# not its `permissions:` block, not its `with:` inputs. Every silent failure
+# found across four repos this month lived in exactly that blind spot:
+#
+#   - two repos had no scheduled.yml at all; nobody noticed for months
+#   - two more had one that died as startup_failure, emitting no check runs
+#   - all four had a protected-paths gate whose escape hatch could not open
+#
+# None of that could be fixed by retagging, and adopt/audit-repo.mjs would not
+# have caught it: that runs once, locally, and only checks whether files exist.
+#
+# So the checker rides @v1 - the one thing that DOES travel - and every repo
+# checks itself. Self-checking rather than a central sweep because it needs no
+# cross-repo token and works on private repos.
+#
+# Non-blocking tier: this files an issue, it does not fail your build. It closes
+# the issue again when the repo comes back into line.
+#
+# CALLERS MUST GRANT issues: write. A called workflow can never hold more
+# permission than its caller, so on a read-only default token, omitting it kills
+# the run as startup_failure - which reports no check runs at all, meaning this
+# workflow would go silently missing in exactly the way it exists to detect.
+name: Standards conformance
+
+on:
+  workflow_call:
+    inputs:
+      standards-ref:
+        type: string
+        description: |
+          Ref of the .github repo to read standards/ from. Keep this in step
+          with the @vN you call this workflow at, or you are checking against a
+          different generation of the standard than you are running.
+        default: 'v1'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  conformance:
+    name: Caller stubs match the standard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Fetch the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          ref: ${{ inputs.standards-ref }}
+          path: .standards-src
+
+      # Only some checks care - drift coverage is asked of repos that actually
+      # have both branches, and nowhere else. contents: read covers this.
+      - name: List branches
+        id: branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "list=$(gh api "repos/$REPO/branches" --paginate --jq '[.[].name] | join(",")')" >> "$GITHUB_OUTPUT"
+
+      - name: Check conformance
+        id: check
+        env:
+          REPO_BRANCHES: ${{ steps.branches.outputs.list }}
+        run: node .standards-src/standards/conformance.mjs .standards-src/standards/manifest.json
+
+      - name: File, update or close the conformance issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          VIOLATIONS: ${{ steps.check.outputs.violations }}
+        with:
+          script: |
+            const fs = require('fs');
+            const violations = Number(process.env.VIOLATIONS ?? '0');
+            // Hidden marker rather than a title match, so retitling never
+            // orphans the issue and spawns a duplicate every week.
+            const MARKER = '<!-- standards-conformance -->';
+            const { owner, repo } = context.repo;
+
+            const existing = (await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', labels: 'infra-change', per_page: 100,
+            })).data.find((i) => (i.body ?? '').includes(MARKER));
+
+            if (violations === 0) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: 'This repo now conforms to the standard. Closing.',
+                });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+                core.info(`Closed #${existing.number}; repo conforms.`);
+              } else {
+                core.info('Repo conforms; no issue to file.');
+              }
+              return;
+            }
+
+            const body = `${MARKER}\n${fs.readFileSync('conformance-summary.md', 'utf8')}`;
+            const title = `Standards conformance: ${violations} gap${violations === 1 ? '' : 's'}`;
+
+            if (existing) {
+              // Updated in place. A new issue every week for the same unfixed
+              // gap is how a signal becomes noise and then becomes ignored.
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title, body });
+              core.info(`Updated #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner, repo, title, body, labels: ['infra-change'],
+              });
+              core.info(`Filed #${created.data.number}.`);
+            }

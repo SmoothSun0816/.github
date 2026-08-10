@@ -1,9 +1,16 @@
 # ADR-0001: Docker joins as a verify workflow, not a template fork
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-08-10
 **Review by:** When a third project needs a container image, or when the first
 container serves production traffic — whichever comes first.
+
+**Implemented by:** `verify-docker.yml` (blocking), `docker-report.yml`
+(weekly), `standards/dockerfile-checks.mjs`, `standards/trivy-summary.mjs`, and
+the `docker-verify-wired` / `docker-report-wired` checks in
+`standards/manifest.json`. No repository has a Dockerfile yet, so nothing is
+wired up anywhere — the checks stay dormant until one appears, at which point
+conformance asks for the stubs.
 
 ## Context
 

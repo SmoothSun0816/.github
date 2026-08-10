@@ -69,6 +69,30 @@ const workflowFiles = existsSync(join(REPO, WORKFLOW_DIR))
 
 const rx = (p) => new RegExp(p, 'm');
 
+// Does the repo contain a file with this name, anywhere? Used by checks that
+// only apply to repos of a certain shape - a Dockerfile can live at the root or
+// under apps/<service>/, and asking "is this a container project?" has no
+// cheaper answer.
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'target', 'vendor', '.venv', '.standards-src']);
+function repoContains(name, dir = REPO, depth = 0) {
+  if (depth > 6) return false; // deep enough for a monorepo, shallow enough to stay quick
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      if (SKIP_DIRS.has(e.name)) continue;
+      if (repoContains(name, join(dir, e.name), depth + 1)) return true;
+    } else if (e.name === name || e.name.startsWith(`${name}.`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // ---------- check kinds ----------
 
 function evaluate(check) {
@@ -125,10 +149,18 @@ function evaluate(check) {
 }
 
 function applies(check) {
+  if (check.when?.repoContains && !repoContains(check.when.repoContains)) return false;
+
   const want = check.when?.branchesInclude;
   if (!want) return true;
   if (branches.length === 0) return false; // cannot confirm; do not invent a finding
   return want.every((b) => branches.includes(b));
+}
+
+function notApplicableReason(check) {
+  if (check.when?.repoContains) return `only applies to repos containing a ${check.when.repoContains}`;
+  if (check.when?.branchesInclude) return `only applies to repos with branches: ${check.when.branchesInclude.join(' + ')}`;
+  return 'not applicable';
 }
 
 // ---------- run ----------
@@ -140,7 +172,7 @@ const skipped = [];
 
 for (const check of manifest.checks) {
   if (!applies(check)) {
-    skipped.push({ check, reason: `only applies to repos with branches: ${check.when.branchesInclude.join(' + ')}` });
+    skipped.push({ check, reason: notApplicableReason(check) });
     continue;
   }
   const result = evaluate(check);

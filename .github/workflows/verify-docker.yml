@@ -1,0 +1,81 @@
+# Reusable: the BLOCKING half of the container tier. See docs/adr/0001.
+#
+# Ordered cheapest-first. The static checks need no image and no network, so a
+# Dockerfile that was never going to pass fails in seconds rather than after a
+# multi-minute build.
+#
+# Trivy blocks on CRITICAL *with a fix available* only. A critical in a base
+# image with no patched version upstream is not something a pull request can
+# clear, and a gate that cannot be cleared is a gate that gets bypassed or
+# deleted. Those go to the weekly tier in docker-report.yml, where they stay
+# visible instead of stopping all work. Same reasoning as the npm audit gate
+# being critical-and-production-only.
+#
+# contents: read only - nothing here needs more, and asking for more would make
+# every caller grant it.
+name: Docker verify
+
+on:
+  workflow_call:
+    inputs:
+      dockerfile:
+        type: string
+        default: 'Dockerfile'
+      context:
+        type: string
+        description: 'Build context. Usually the directory holding the Dockerfile.'
+        default: '.'
+      standards-ref:
+        type: string
+        description: 'Ref of the .github repo to read standards/ from. Keep in step with the @vN you call this at.'
+        default: 'v1'
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Dockerfile and image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Fetch the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ github.repository_owner }}/.github
+          ref: ${{ inputs.standards-ref }}
+          path: .standards-src
+
+      # Digest pinning, non-root USER, .dockerignore. No build, no network.
+      - name: Static Dockerfile checks
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
+        run: node .standards-src/standards/dockerfile-checks.mjs "$DOCKERFILE"
+
+      - name: hadolint
+        uses: hadolint/hadolint-action@2a66e89f53d0771bb131a7fa31f3136336094aa6 # v3.4.0
+        with:
+          dockerfile: ${{ inputs.dockerfile }}
+          # ERROR only. hadolint's warnings are frequently stylistic, and a
+          # blocking gate full of style opinions is one you learn to ignore.
+          failure-threshold: error
+
+      - name: Build
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+        run: docker build -f "$DOCKERFILE" -t local-scan:ci "$CONTEXT"
+
+      - name: Scan image for fixable criticals
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: local-scan:ci
+          severity: CRITICAL
+          # The whole tier hangs off this flag. Without it, an unpatched base
+          # image blocks every PR in the repo with no action available.
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table

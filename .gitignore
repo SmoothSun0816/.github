@@ -1,1 +1,5 @@
 .DS_Store
+
+# Written by standards/*.mjs when run locally; regenerated every run.
+fleet-summary.md
+conformance-summary.md

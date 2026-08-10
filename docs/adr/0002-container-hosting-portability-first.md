@@ -1,6 +1,6 @@
 # ADR-0002: Two classes of container, and hosting chosen for exit cost
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-08-10
 **Review by:** Before the first paying user, or before the first appliance image
 is published to anyone outside the team — whichever comes first.

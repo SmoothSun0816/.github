@@ -1,11 +1,126 @@
 {
-  "$comment": "What a consuming repo's CALLER STUBS must look like. Not repo completeness - adopt/scripts/audit-repo.mjs covers that at adoption time. This covers the blind spot @v1 cannot reach.",
-  "standard": "1.3",
+  "$comment": "THE list of checks. Two runners read it: conformance.yml (continuous, in each repo's CI) and adopt/scripts/audit-repo.mjs (one-shot, local, any repo path). `runners` says which read a given check; omitted means both. `phase` is adoption ordering only - 1 secrets, 2 guardrails, 3 decisions, 4 quality - and is ignored by conformance.",
+  "standard": "1.4",
   "updated": "2026-08-10",
   "checks": [
     {
+      "id": "env-ignored",
+      "title": ".env is gitignored",
+      "phase": 1,
+      "kind": "fileMatches",
+      "path": ".gitignore",
+      "pattern": "^\\.?env|\\.env\\b",
+      "why": "A committed .env is a published secret. Removing the file later does not unpublish it - the only remedy is rotation.",
+      "fix": "Add .env to .gitignore, then scan history: gitleaks detect --source . --redact. Rotate anything it finds."
+    },
+    {
+      "id": "gitleaks-config",
+      "title": "gitleaks is configured",
+      "phase": 1,
+      "kind": "fileExists",
+      "path": ".gitleaks.toml",
+      "why": "On a private repo GitHub's push protection is paywalled, so gitleaks is the substitute in CI and in the pre-commit hook.",
+      "fix": "Copy .gitleaks.toml from template-web."
+    },
+    {
+      "id": "precommit-hook",
+      "title": "The pre-commit secret hook exists",
+      "phase": 1,
+      "kind": "fileExists",
+      "path": ".husky/pre-commit",
+      "why": "It stops the commit rather than the push, which is earlier than GitHub's push protection would be even if you were paying for it. Note the file existing is not the same as it running: if `git config core.hooksPath` is empty, husky never ran and nothing is being scanned.",
+      "fix": "Copy .husky/pre-commit from template-web, then npm install so husky's prepare script wires core.hooksPath."
+    },
+    {
+      "id": "env-example",
+      "title": ".env.example is committed",
+      "phase": 1,
+      "runners": ["audit"],
+      "kind": "fileExists",
+      "path": ".env.example",
+      "why": "It is the contract for what configuration exists. Without it, onboarding is archaeology.",
+      "fix": "Create .env.example with variable NAMES only, never values."
+    },
+    {
+      "id": "history-scan",
+      "title": "A full-history secret scan has been done",
+      "phase": 1,
+      "runners": ["audit"],
+      "kind": "jsonPath",
+      "path": ".standards-baseline.json",
+      "pointer": "baselineCommit",
+      "why": "Scanning HEAD proves nothing about what is in the history. This is the one check with no ratchet, because a leaked credential is not schedulable debt. It looks for baselineCommit rather than the file, because .standards-baseline.json now also carries structural budgets - so the file existing stopped being evidence that anyone ran gitleaks over the history.",
+      "fix": "Run gitleaks detect --source . --redact over ALL history. Rotate anything found, then record the commit you scanned as baselineCommit in .standards-baseline.json."
+    },
+
+    {
+      "id": "ci-verify",
+      "title": "CI runs typecheck, lint, test and build",
+      "phase": 2,
+      "kind": "anyFileMatches",
+      "pattern": "workflows/(verify|ci)\\.yml@|^\\s*name:\\s*(Verify|CI)\\b",
+      "why": "The baseline gate. A repo whose CI does not build it has no gate at all.",
+      "fix": "Add the verify.yml stub calling the reusable workflow."
+    },
+    {
+      "id": "ci-security",
+      "title": "CI runs secret and dependency scanning",
+      "phase": 2,
+      "kind": "fileExists",
+      "path": ".github/workflows/security.yml",
+      "why": "gitleaks plus the critical-production audit are the two blocking security checks. Both live here.",
+      "fix": "Add the security.yml and deps.yml stubs."
+    },
+    {
+      "id": "ci-sast",
+      "title": "CI runs static analysis",
+      "phase": 2,
+      "kind": "anyPathExists",
+      "paths": [".github/workflows/sast.yml", ".github/workflows/codeql.yml"],
+      "why": "Semgrep OSS on a private repo, CodeQL on a public one. Do not run both - they overlap heavily and you triage everything twice.",
+      "fix": "Add sast.yml (private) or codeql.yml (public)."
+    },
+    {
+      "id": "actions-pinned",
+      "title": "External actions are pinned to commit SHAs",
+      "phase": 2,
+      "kind": "custom",
+      "fn": "actionsPinned",
+      "why": "A tag is a moving pointer under someone else's control. Internal reusable-workflow calls are exempt here and covered by reusable-refs-pinned, which wants @v1 precisely so a retag does reach consumers.",
+      "fix": "Replace @vN with the full 40-character commit SHA. Renovate keeps them current via helpers:pinGitHubActionDigests."
+    },
+    {
+      "id": "codeowners",
+      "title": "CODEOWNERS exists",
+      "phase": 2,
+      "kind": "anyPathExists",
+      "paths": [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"],
+      "why": "It is what routes an agent's pull request through a human, since an author cannot approve their own.",
+      "fix": "Copy .github/CODEOWNERS from template-web."
+    },
+    {
+      "id": "protected-paths-present",
+      "title": "The protected-paths gate exists",
+      "phase": 2,
+      "kind": "fileExists",
+      "path": ".github/workflows/protected-paths.yml",
+      "why": "Unlabelled edits to CI, migrations, ADRs, hooks or scanner config are exactly the changes worth a second look.",
+      "fix": "Add the protected-paths.yml stub."
+    },
+    {
+      "id": "renovate",
+      "title": "Renovate is configured",
+      "phase": 2,
+      "kind": "anyPathExists",
+      "paths": ["renovate.json", ".github/renovate.json", ".renovaterc.json", "renovate.json5"],
+      "why": "Pinning by SHA or digest is only safe if something moves the pin. Without Renovate, pinning quietly becomes freezing on a stale, unpatched version - strictly worse than a floating tag.",
+      "fix": "Copy renovate.json from template-web."
+    },
+
+    {
       "id": "scheduled-stub-present",
       "title": "A scheduled.yml stub exists",
+      "phase": 2,
       "kind": "fileExists",
       "path": ".github/workflows/scheduled.yml",
       "why": "Without it the whole non-blocking security tier never runs. Two repos lacked this file entirely and nothing noticed; the first run on one of them surfaced 15 high and 10 moderate advisories.",
@@ -14,6 +129,7 @@
     {
       "id": "report-permissions",
       "title": "Every stub calling security-report.yml grants issues: write",
+      "phase": 2,
       "kind": "pairedMatch",
       "trigger": "security-report\\.yml@",
       "require": "issues:\\s*write",
@@ -23,6 +139,7 @@
     {
       "id": "security-permissions",
       "title": "Every stub calling security.yml grants pull-requests: read",
+      "phase": 2,
       "kind": "pairedMatch",
       "trigger": "workflows/security\\.yml@",
       "require": "pull-requests:\\s*read",
@@ -32,6 +149,7 @@
     {
       "id": "protected-paths-label-events",
       "title": "protected-paths stub reacts to label changes",
+      "phase": 2,
       "kind": "fileMatches",
       "path": ".github/workflows/protected-paths.yml",
       "pattern": "types:\\s*\\[[^\\]]*\\blabeled\\b",
@@ -42,6 +160,7 @@
     {
       "id": "reusable-refs-pinned",
       "title": "Reusable workflow calls are pinned to @v1 or a SHA",
+      "phase": 2,
       "kind": "noFileMatches",
       "pattern": "/\\.github/\\.github/workflows/[A-Za-z0-9_.-]+@(?!v1\\b)(?![0-9a-f]{40}\\b)",
       "why": "A stub pointing at @main takes every change the moment it lands, including the ones that have not been tested against a consumer yet. @v1 is the reviewed, retagged surface.",
@@ -50,6 +169,7 @@
     {
       "id": "structure-wired",
       "title": "Structural budgets are measured",
+      "phase": 4,
       "kind": "anyFileMatches",
       "pattern": "workflows/structure\\.yml@",
       "why": "ADR-0003. Nothing fails when a file grows by 40 lines, which is exactly how one reaches 5,048. The check is harmless before a baseline exists - it measures and reports, and cannot fail a build - so there is no reason for a repo not to be running it and collecting the numbers.",
@@ -58,6 +178,7 @@
     {
       "id": "adr-single-location",
       "title": "Decisions live in exactly one directory",
+      "phase": 3,
       "kind": "atMostOneDirMatching",
       "parent": "docs",
       "namePattern": "^(adrs?|architecture-decisions|decisions|design-decisions)$",
@@ -67,6 +188,7 @@
     {
       "id": "docker-verify-wired",
       "title": "A repo with a Dockerfile runs the blocking container checks",
+      "phase": 2,
       "kind": "anyFileMatches",
       "pattern": "verify-docker\\.yml@",
       "when": { "repoContains": "Dockerfile" },
@@ -76,6 +198,7 @@
     {
       "id": "docker-report-wired",
       "title": "A repo with a Dockerfile scans its image weekly",
+      "phase": 2,
       "kind": "anyFileMatches",
       "pattern": "docker-report\\.yml@",
       "when": { "repoContains": "Dockerfile" },
@@ -85,11 +208,160 @@
     {
       "id": "drift-coverage",
       "title": "A repo with both main and dev watches for drift",
+      "phase": 2,
       "kind": "anyFileMatches",
       "pattern": "branch-drift\\.yml@",
       "when": { "branchesInclude": ["main", "dev"] },
       "why": "A hotfix straight to main does not exist in dev, and the next release silently reverts it. Only repos that actually have both branches are asked for this.",
       "fix": "Add a job calling branch-drift.yml@v1 - either its own stub or a job inside scheduled.yml."
+    },
+
+    {
+      "id": "agents-md",
+      "title": "AGENTS.md exists",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "anyPathExists",
+      "paths": ["AGENTS.md", ".agents/AGENTS.md"],
+      "why": "It is the file an agent reads before deciding what it may touch. A repo without one is a repo where every agent starts from nothing.",
+      "fix": "Copy AGENTS.md from template-web and fill in the project specifics."
+    },
+    {
+      "id": "brief",
+      "title": "docs/brief.md exists",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "fileExists",
+      "path": "docs/brief.md",
+      "why": "The plain-language statement of what this is for. On an existing project you already know the answers; they are simply not written down.",
+      "fix": "Run /brief. Reconstructing it retrospectively is legitimate."
+    },
+    {
+      "id": "kickoff",
+      "title": "docs/kickoff.md exists",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "fileExists",
+      "path": "docs/kickoff.md",
+      "why": "The twelve technical decisions. Items 1-7 and 9 block; the rest are tick-or-N/A.",
+      "fix": "Run /adopt, which runs kickoff retrospectively against what you already built."
+    },
+    {
+      "id": "real-adr",
+      "title": "At least one real ADR",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "custom",
+      "fn": "hasRealAdr",
+      "why": "Every project has at least one decision worth defending later, and if you cannot name it you have not started thinking. 0000-template.md does not count - shipping a template as evidence of a decision is exactly what the kickoff gate exists to prevent.",
+      "fix": "Write ADRs for the one-way doors you ALREADY walked through. Retrospective ADRs are often the most useful kind."
+    },
+    {
+      "id": "context-md",
+      "title": "CONTEXT.md exists",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "fileExists",
+      "path": "CONTEXT.md",
+      "why": "Shared vocabulary. The single biggest token saving available, and the cheapest way to stop an agent inventing its own names for your concepts.",
+      "fix": "Write it. It is short."
+    },
+    {
+      "id": "kickoff-gate",
+      "title": "The kickoff gate runs in CI",
+      "phase": 3,
+      "runners": ["audit"],
+      "kind": "fileExists",
+      "path": ".github/workflows/kickoff-gate.yml",
+      "why": "Add this LAST. Adding it before docs/kickoff.md is filled in blocks every merge in the repo, which is how a gate gets deleted rather than satisfied.",
+      "fix": "Add the kickoff-gate.yml stub once kickoff.md is complete."
+    },
+
+    {
+      "id": "node-pinned",
+      "title": "The Node version is pinned",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "anyPathExists",
+      "paths": [".nvmrc", ".node-version", ".tool-versions"],
+      "why": "setup-node treats a missing node-version-file as a hard error, and a repo that pins its version only inside a workflow cannot tell anyone else what it needs.",
+      "fix": "Add .nvmrc, and engines.node in package.json."
+    },
+    {
+      "id": "lockfile",
+      "title": "A lockfile is committed",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "anyPathExists",
+      "paths": ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "Cargo.lock", "uv.lock", "poetry.lock"],
+      "why": "Without it CI installs something different from what you tested, and every dependency audit is describing a tree nobody has.",
+      "fix": "Commit the lockfile, and make CI use a frozen install rather than a resolving one."
+    },
+    {
+      "id": "ts-strict",
+      "title": "TypeScript strict is on",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "anyPathMatches",
+      "paths": ["tsconfig.json", "tsconfig.base.json"],
+      "pattern": "\"strict\"\\s*:\\s*true",
+      "when": { "anyPathExists": ["tsconfig.json", "tsconfig.base.json"] },
+      "why": "Most of TypeScript's value is behind this flag.",
+      "fix": "Set strict: true. Expect errors. Ratchet them: record the count, block increases, burn it down. Do NOT fix them all in one PR."
+    },
+    {
+      "id": "linter",
+      "title": "A linter or formatter is configured",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "anyPathExists",
+      "paths": ["biome.json", "biome.jsonc", ".eslintrc.json", "eslint.config.js", "eslint.config.mjs", "eslint.config.ts", "ruff.toml", "rustfmt.toml", ".rustfmt.toml"],
+      "why": "Formatting arguments in review are pure waste, and an unformatted diff hides the real change.",
+      "fix": "Add Biome for TS, ruff for Python, rustfmt for Rust. One tool, no plugin archaeology."
+    },
+    {
+      "id": "tests-exist",
+      "title": "Tests exist",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "custom",
+      "fn": "hasTests",
+      "why": "One real test is infinitely more than zero, because it proves the runner works and gives the next one somewhere to live.",
+      "fix": "Add one test. Rust unit tests behind #[cfg(test)] count."
+    },
+    {
+      "id": "verify-script",
+      "title": "A verify script exists",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "jsonPath",
+      "path": "package.json",
+      "pointer": "scripts.verify",
+      "when": { "anyPathExists": ["package.json"] },
+      "why": "AGENTS.md tells agents to run it, so it has to exist. A documented command that does not exist trains everyone to ignore the documentation.",
+      "fix": "Add a verify script that runs typecheck, lint, test and build."
+    },
+    {
+      "id": "security-headers",
+      "title": "Security headers are set",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "custom",
+      "fn": "securityHeaders",
+      "when": { "anyPathExists": ["next.config.mjs", "next.config.js", "next.config.ts", "middleware.ts", "vercel.json"] },
+      "why": "Free, and the cheapest measurable improvement to a web app's posture.",
+      "fix": "Copy the headers block from template-web/next.config.mjs. Verify at securityheaders.com."
+    },
+    {
+      "id": "health-endpoint",
+      "title": "A health endpoint exists",
+      "phase": 4,
+      "runners": ["audit"],
+      "kind": "anyPathExists",
+      "paths": ["app/api/health/route.ts", "pages/api/health.ts", "src/app/api/health/route.ts"],
+      "when": { "anyPathExists": ["next.config.mjs", "next.config.js", "next.config.ts"] },
+      "why": "An uptime check needs something to point at, and it is the one alert that should reach your phone.",
+      "fix": "Add /api/health and point an uptime check at it."
     }
   ]
 }
